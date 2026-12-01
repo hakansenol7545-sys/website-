@@ -5,7 +5,8 @@ import { neon } from "@neondatabase/serverless";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const sql = neon(process.env.DATABASE_URL);
 
-const SITE_URL = "https://www.hakansenol-webentwicklung.de";
+// Deine richtige Website-Adresse
+const SITE_URL = "https://senolwebdesign.de";
 
 export default async (request) => {
   if (request.method !== "POST") {
@@ -18,9 +19,16 @@ export default async (request) => {
   let orderId = null;
 
   try {
+    // Prüfen, ob die Umgebungsvariablen vorhanden sind
+    if (
+      !process.env.STRIPE_SECRET_KEY ||
+      !process.env.DATABASE_URL
+    ) {
+      throw new Error("Datenbank- oder Stripe-Schlüssel fehlt");
+    }
+
     const body = await request.json();
-    const items = body.items;
-    const customer = body.customer;
+    const { items, customer } = body;
 
     // Warenkorb prüfen
     if (
@@ -34,6 +42,7 @@ export default async (request) => {
       );
     }
 
+    // Kundendaten prüfen
     if (
       !customer ||
       typeof customer.name !== "string" ||
@@ -42,7 +51,7 @@ export default async (request) => {
       !customer.phone.trim()
     ) {
       return Response.json(
-        { error: "Name und Telefonnummer sind erforderlich" },
+        { error: "Name oder Telefonnummer fehlt" },
         { status: 400 }
       );
     }
@@ -58,19 +67,20 @@ export default async (request) => {
 
     if (
       orderType === "delivery" &&
-      ["street", "houseNumber", "zip", "city"].some(
-        (field) =>
-          typeof customer[field] !== "string" ||
-          !customer[field].trim()
+      (
+        !customer.street?.trim() ||
+        !customer.houseNumber?.trim() ||
+        !customer.zip?.trim() ||
+        !customer.city?.trim()
       )
     ) {
       return Response.json(
-        { error: "Bitte vollständige Lieferadresse eingeben" },
+        { error: "Lieferadresse unvollständig" },
         { status: 400 }
       );
     }
 
-    // Warenkorb validieren
+    // Warenkorb validieren und gleiche Produkte zusammenfassen
     const cartMap = new Map();
 
     for (const item of items) {
@@ -90,29 +100,27 @@ export default async (request) => {
         );
       }
 
-      cartMap.set(
-        productId,
-        (cartMap.get(productId) || 0) + quantity
-      );
+      const newQuantity =
+        (cartMap.get(productId) || 0) + quantity;
+
+      if (newQuantity > 99) {
+        return Response.json(
+          { error: "Maximale Produktmenge überschritten" },
+          { status: 400 }
+        );
+      }
+
+      cartMap.set(productId, newQuantity);
     }
 
-    const cart = [...cartMap.entries()].map(
-      ([productId, quantity]) => ({
-        productId,
-        quantity
-      })
-    );
+    const cart = Array.from(cartMap, ([productId, quantity]) => ({
+      productId,
+      quantity
+    }));
 
-    if (cart.some((item) => item.quantity > 99)) {
-      return Response.json(
-        { error: "Zu große Produktmenge" },
-        { status: 400 }
-      );
-    }
-
-    // Produkte aus Neon laden
     const ids = cart.map((item) => item.productId);
 
+    // Produktpreise und Lagerbestand direkt aus Neon abrufen
     const products = await sql`
       SELECT id, name, description, price_cents, stock
       FROM products
@@ -129,7 +137,7 @@ export default async (request) => {
 
     let subtotal = 0;
 
-    const orderProducts = cart.map((item) => {
+    const lineItems = cart.map((item) => {
       const product = productMap.get(
         String(item.productId)
       );
@@ -140,13 +148,8 @@ export default async (request) => {
         );
       }
 
-      if (item.quantity > Number(product.stock)) {
-        throw new Error(
-          `Nicht genügend Lagerbestand für ${product.name}`
-        );
-      }
-
       const price = Number(product.price_cents);
+      const stock = Number(product.stock);
 
       if (
         !Number.isSafeInteger(price) ||
@@ -155,18 +158,30 @@ export default async (request) => {
         throw new Error("Ungültiger Produktpreis");
       }
 
+      if (item.quantity > stock) {
+        throw new Error(
+          `Nicht genügend Lagerbestand für ${product.name}`
+        );
+      }
+
       subtotal += price * item.quantity;
 
       return {
-        productId: product.id,
-        name: product.name,
-        price,
-        quantity: item.quantity,
-        description: product.description
+        price_data: {
+          currency: "eur",
+          product_data: {
+            name: product.name,
+            ...(product.description
+              ? { description: product.description }
+              : {})
+          },
+          unit_amount: price
+        },
+        quantity: item.quantity
       };
     });
 
-    // Lieferkosten serverseitig berechnen
+    // Lieferkosten: 2,50 € unter 30 €, sonst kostenlos
     const deliveryFee =
       orderType === "delivery" && subtotal < 3000
         ? 250
@@ -174,17 +189,13 @@ export default async (request) => {
 
     const total = subtotal + deliveryFee;
 
-    if (!Number.isSafeInteger(total)) {
-      throw new Error("Ungültiger Gesamtbetrag");
-    }
-
     // Kundennamen aufteilen
     const nameParts = customer.name.trim().split(/\s+/);
     const firstName = nameParts.shift() || "";
     const lastName = nameParts.join(" ");
 
     // Kunden in Neon speichern
-    const customers = await sql`
+    const customerRows = await sql`
       INSERT INTO customers (
         first_name,
         last_name,
@@ -198,10 +209,10 @@ export default async (request) => {
       RETURNING id
     `;
 
-    const customerId = customers[0].id;
+    const customerId = customerRows[0].id;
 
     // Bestellung in Neon speichern
-    const orders = await sql`
+    const orderRows = await sql`
       INSERT INTO orders (
         customer_id,
         total_cents,
@@ -224,17 +235,21 @@ export default async (request) => {
         ${orderType === "delivery" ? customer.houseNumber.trim() : null},
         ${orderType === "delivery" ? customer.zip.trim() : null},
         ${orderType === "delivery" ? customer.city.trim() : null},
-        ${customer.note || ""},
+        ${customer.note?.trim() || null},
         'pending',
         'unpaid'
       )
       RETURNING id
     `;
 
-    orderId = orders[0].id;
+    orderId = orderRows[0].id;
 
-    // Einzelne Produkte der Bestellung speichern
-    for (const item of orderProducts) {
+    // Einzelne Bestellpositionen speichern
+    for (const item of cart) {
+      const product = productMap.get(
+        String(item.productId)
+      );
+
       await sql`
         INSERT INTO order_items (
           order_id,
@@ -246,29 +261,14 @@ export default async (request) => {
         VALUES (
           ${orderId},
           ${item.productId},
-          ${item.name},
+          ${product.name},
           ${item.quantity},
-          ${item.price}
+          ${Number(product.price_cents)}
         )
       `;
     }
 
-    // Stripe-Produkte erstellen
-    const lineItems = orderProducts.map((item) => ({
-      price_data: {
-        currency: "eur",
-        product_data: {
-          name: item.name,
-          ...(item.description
-            ? { description: item.description }
-            : {})
-        },
-        unit_amount: item.price
-      },
-      quantity: item.quantity
-    }));
-
-    // Lieferkosten auch bei Stripe anzeigen
+    // Lieferkosten als eigene Position bei Stripe hinzufügen
     if (deliveryFee > 0) {
       lineItems.push({
         price_data: {
@@ -285,13 +285,14 @@ export default async (request) => {
     // Stripe Checkout erstellen
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
+      payment_method_types: ["card"],
       line_items: lineItems,
-
-      client_reference_id: String(orderId),
 
       metadata: {
         order_id: String(orderId)
       },
+
+      client_reference_id: String(orderId),
 
       success_url:
         `${SITE_URL}/?success=true&session_id={CHECKOUT_SESSION_ID}`,
@@ -300,7 +301,7 @@ export default async (request) => {
         `${SITE_URL}/?canceled=true`
     });
 
-    // Stripe Session mit Bestellung verknüpfen
+    // Stripe Session-ID in Neon speichern
     await sql`
       UPDATE orders
       SET stripe_session_id = ${session.id}
@@ -315,20 +316,27 @@ export default async (request) => {
   } catch (error) {
     console.error("Checkout error:", error);
 
+    // Fehlgeschlagene Bestellung markieren
     if (orderId !== null) {
       try {
         await sql`
           UPDATE orders
           SET status = 'checkout_failed'
           WHERE id = ${orderId}
+            AND payment_status != 'paid'
         `;
-      } catch (updateError) {
-        console.error("Order update error:", updateError);
+      } catch (dbError) {
+        console.error(
+          "Order update error:",
+          dbError
+        );
       }
     }
 
     return Response.json(
-      { error: error.message || "Checkout konnte nicht erstellt werden" },
+      {
+        error: "Checkout konnte nicht erstellt werden"
+      },
       { status: 400 }
     );
   }
