@@ -1,1 +1,10 @@
 
+{
+  "name": "mein-shop",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
+  }
+}
+
