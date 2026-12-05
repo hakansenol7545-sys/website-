@@ -846,158 +846,104 @@
 
   const burger = document.getElementById('burgerBtn');
   const navlinks = document.getElementById('navlinks');
-  burger.addEventListener('click', () => navlinks.classList.toggle('open'));
-  navlinks.querySelectorAll('a').forEach(a => a.addEventListener('click', () => navlinks.classList.remove('open')));
 
-  function openModal(id){
+  burger.addEventListener('click', () => navlinks.classList.toggle('open'));
+  navlinks.querySelectorAll('a').forEach(a =>
+    a.addEventListener('click', () => navlinks.classList.remove('open'))
+  );
+
+  function openModal(id) {
     document.getElementById(id).classList.add('open');
     document.body.style.overflow = 'hidden';
   }
-  function closeModal(id){
+
+  function closeModal(id) {
     document.getElementById(id).classList.remove('open');
     document.body.style.overflow = '';
   }
-  document.querySelectorAll('.modal-overlay').forEach(ov=>{
-    ov.addEventListener('click', e=>{ if(e.target===ov){ closeModal(ov.id); } });
-  });
-  document.addEventListener('keydown', e=>{
-    if(e.key==='Escape'){ document.querySelectorAll('.modal-overlay.open').forEach(ov=>closeModal(ov.id)); }
-  });
 
-
-
-  /* CHECKOUT / STRIPE */
-  const STRIPE_BACKEND_URL = "https://restaurant-bestellsystem.hakan-senol7545.workers.dev/create-checkout-session";
-
-  function openCheckout(){
-    if(cart.length === 0){
-      alert('Dein Warenkorb ist leer.');
-      return;
-    }
-
-    updateCheckoutSummary();
-    document.getElementById('checkoutOverlay').classList.add('open');
-    document.body.style.overflow = 'hidden';
-  }
-
-  function closeCheckout(){
-    document.getElementById('checkoutOverlay').classList.remove('open');
-    document.body.style.overflow = '';
-  }
-
-  function toggleAddress(){
-    const type = document.querySelector('input[name="orderType"]:checked').value;
-    const fields = document.getElementById('addressFields');
-    const requiredFields = ['street','houseNumber','zip','city'];
-
-    if(type === 'pickup'){
-      fields.style.display = 'none';
-      requiredFields.forEach(id => document.getElementById(id).required = false);
-    } else {
-      fields.style.display = 'block';
-      requiredFields.forEach(id => document.getElementById(id).required = true);
-    }
-
-    updateCheckoutSummary();
-  }
-
-  function updateCheckoutSummary(){
-    const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    const type = document.querySelector('input[name="orderType"]:checked')?.value || 'delivery';
-    const delivery = type === 'delivery' ? (subtotal >= 30 ? 0 : 2.50) : 0;
-    const total = subtotal + delivery;
-
-    document.getElementById('checkoutSubtotal').textContent = subtotal.toLocaleString('de-DE',{style:'currency',currency:'EUR'});
-    document.getElementById('checkoutDelivery').textContent = delivery.toLocaleString('de-DE',{style:'currency',currency:'EUR'});
-    document.getElementById('checkoutGrandTotal').textContent = total.toLocaleString('de-DE',{style:'currency',currency:'EUR'});
-  }
-
-  async function startStripeCheckout(event){
-    event.preventDefault();
-
-    if(cart.length === 0){
-      alert('Dein Warenkorb ist leer.');
-      return;
-    }
-
-    const form = document.getElementById('checkoutForm');
-    const submit = document.getElementById('checkoutSubmit');
-    const data = new FormData(form);
-    const orderType = data.get('orderType');
-
-    const customer = {
-      name: data.get('name'),
-      phone: data.get('phone'),
-      orderType,
-      street: orderType === 'delivery' ? data.get('street') : '',
-      houseNumber: orderType === 'delivery' ? data.get('houseNumber') : '',
-      zip: orderType === 'delivery' ? data.get('zip') : '',
-      city: orderType === 'delivery' ? data.get('city') : '',
-      note: data.get('note') || ''
-    };
-
-    submit.disabled = true;
-    submit.textContent = 'Stripe wird geöffnet ...';
-
-    try{
-      const response = await fetch(STRIPE_BACKEND_URL, {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({cart, customer})
-      });
-
-      const result = await response.json();
-
-      if(!response.ok || !result.url){
-        throw new Error(result.error || 'Checkout konnte nicht erstellt werden.');
-      }
-
-      window.location.href = result.url;
-    }catch(error){
-      console.error(error);
-      alert('Die Zahlung konnte noch nicht gestartet werden. Das Stripe-Backend muss zuerst eingerichtet werden.');
-      submit.disabled = false;
-      submit.textContent = 'Weiter zu Stripe';
-    }
-  }
-
-  document.getElementById('checkoutOverlay').addEventListener('click', event => {
-    if(event.target.id === 'checkoutOverlay') closeCheckout();
+  document.querySelectorAll('.modal-overlay').forEach(ov => {
+    ov.addEventListener('click', e => {
+      if (e.target === ov) closeModal(ov.id);
+    });
   });
 
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.modal-overlay.open').forEach(ov => closeModal(ov.id));
+      closeCheckout();
+    }
+  });
+
+  /* STRIPE / NETLIFY */
+  const STRIPE_BACKEND_URL = "/.netlify/functions/create-checkout";
 
   /* WARENKORB */
   let cart = [];
 
-  function addToCart(name, price){
-    const item = cart.find(product => product.name === name);
+  /*
+    Produkt-IDs aus deiner Neon-Tabelle:
+    1 = Pizza Margherita
+    2 = Döner
+    3 = Cheeseburger
+    4 = Pommes
 
-    if(item){
+    Bitte prüfen, dass diese IDs in deiner products-Tabelle
+    tatsächlich zu diesen Produkten gehören.
+  */
+
+  const productIds = {
+    "Pizza Margherita": 1,
+    "Döner": 2,
+    "Cheeseburger": 3,
+    "Pommes": 4
+  };
+
+  function addToCart(name, price) {
+    const id = productIds[name];
+
+    if (!id) {
+      alert("Produkt wurde nicht gefunden: " + name);
+      return;
+    }
+
+    const item = cart.find(product => product.id === id);
+
+    if (item) {
       item.quantity += 1;
     } else {
-      cart.push({name, price, quantity: 1});
+      cart.push({
+        id: id,
+        name: name,
+        price: price,
+        quantity: 1
+      });
     }
 
     renderCart();
-    document.getElementById('bestellen').scrollIntoView({behavior:'smooth', block:'start'});
+
+    document.getElementById('bestellen').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start'
+    });
   }
 
-  function changeQuantity(index, amount){
+  function changeQuantity(index, amount) {
     cart[index].quantity += amount;
 
-    if(cart[index].quantity <= 0){
+    if (cart[index].quantity <= 0) {
       cart.splice(index, 1);
     }
 
     renderCart();
   }
 
-  function removeFromCart(index){
+  function removeFromCart(index) {
     cart.splice(index, 1);
     renderCart();
   }
 
-  function renderCart(){
+  function renderCart() {
     const cartItems = document.getElementById('cartItems');
     const cartTotal = document.getElementById('cartTotal');
     const cartCount = document.getElementById('cartCount');
@@ -1006,25 +952,34 @@
     const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
     cartCount.textContent = itemCount;
-    cartTotal.textContent = total.toLocaleString('de-DE', {
-      style:'currency',
-      currency:'EUR'
-    });
-    if(document.getElementById('checkoutOverlay').classList.contains('open')) updateCheckoutSummary();
 
-    if(cart.length === 0){
+    cartTotal.textContent = total.toLocaleString('de-DE', {
+      style: 'currency',
+      currency: 'EUR'
+    });
+
+    if (document.getElementById('checkoutOverlay').classList.contains('open')) {
+      updateCheckoutSummary();
+    }
+
+    if (cart.length === 0) {
       cartItems.className = 'cart-empty';
       cartItems.innerHTML = 'Dein Warenkorb ist leer.';
       return;
     }
 
     cartItems.className = '';
+
     cartItems.innerHTML = cart.map((item, index) => `
       <div class="cart-item">
         <div class="cart-item-top">
           <span>${escapeHtml(item.name)}</span>
-          <span>${(item.price * item.quantity).toLocaleString('de-DE', {style:'currency', currency:'EUR'})}</span>
+          <span>${(item.price * item.quantity).toLocaleString('de-DE', {
+            style: 'currency',
+            currency: 'EUR'
+          })}</span>
         </div>
+
         <div class="cart-controls">
           <button class="qty-btn" onclick="changeQuantity(${index}, -1)" aria-label="Menge verringern">−</button>
           <span class="qty-number">${item.quantity}</span>
@@ -1035,75 +990,226 @@
     `).join('');
   }
 
-  function escapeHtml(value){
-    return value.replace(/[&<>"']/g, char => ({
-      '&':'&amp;',
-      '<':'&lt;',
-      '>':'&gt;',
-      '"':'&quot;',
-      "'":'&#039;'
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#039;'
     }[char]));
   }
 
-  function goToCheckout(){
-    if(cart.length === 0){
+  /* CHECKOUT */
+
+  function openCheckout() {
+    if (cart.length === 0) {
       alert('Dein Warenkorb ist leer.');
       return;
     }
 
-    alert('Warenkorb ist bereit. Stripe Checkout wird im nächsten Schritt verbunden.');
+    updateCheckoutSummary();
+
+    document.getElementById('checkoutOverlay').classList.add('open');
+    document.body.style.overflow = 'hidden';
   }
+
+  function closeCheckout() {
+    document.getElementById('checkoutOverlay').classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function toggleAddress() {
+    const type = document.querySelector('input[name="orderType"]:checked').value;
+    const fields = document.getElementById('addressFields');
+    const requiredFields = ['street', 'houseNumber', 'zip', 'city'];
+
+    if (type === 'pickup') {
+      fields.style.display = 'none';
+      requiredFields.forEach(id => {
+        document.getElementById(id).required = false;
+      });
+    } else {
+      fields.style.display = 'block';
+      requiredFields.forEach(id => {
+        document.getElementById(id).required = true;
+      });
+    }
+
+    updateCheckoutSummary();
+  }
+
+  function updateCheckoutSummary() {
+    const subtotal = cart.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0
+    );
+
+    const type = document.querySelector('input[name="orderType"]:checked')?.value || 'delivery';
+
+    const delivery = type === 'delivery'
+      ? (subtotal >= 30 ? 0 : 2.50)
+      : 0;
+
+    const total = subtotal + delivery;
+
+    document.getElementById('checkoutSubtotal').textContent =
+      subtotal.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+
+    document.getElementById('checkoutDelivery').textContent =
+      delivery.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+
+    document.getElementById('checkoutGrandTotal').textContent =
+      total.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+  }
+
+  async function startStripeCheckout(event) {
+    event.preventDefault();
+
+    if (cart.length === 0) {
+      alert('Dein Warenkorb ist leer.');
+      return;
+    }
+
+    const form = document.getElementById('checkoutForm');
+    const submit = document.getElementById('checkoutSubmit');
+    const data = new FormData(form);
+
+    const orderType = data.get('orderType');
+
+    const customer = {
+      name: data.get('name'),
+      phone: data.get('phone'),
+      orderType: orderType,
+      street: orderType === 'delivery' ? data.get('street') : '',
+      houseNumber: orderType === 'delivery' ? data.get('houseNumber') : '',
+      zip: orderType === 'delivery' ? data.get('zip') : '',
+      city: orderType === 'delivery' ? data.get('city') : '',
+      note: data.get('note') || ''
+    };
+
+    const items = cart.map(item => ({
+      id: item.id,
+      quantity: item.quantity
+    }));
+
+    submit.disabled = true;
+    submit.textContent = 'Stripe wird geöffnet ...';
+
+    try {
+      const response = await fetch(STRIPE_BACKEND_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          items: items,
+          customer: customer
+        })
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.checkoutUrl) {
+        throw new Error(
+          result.error || 'Checkout konnte nicht erstellt werden.'
+        );
+      }
+
+      window.location.href = result.checkoutUrl;
+
+    } catch (error) {
+      console.error('Checkout-Fehler:', error);
+
+      alert(
+        'Die Zahlung konnte nicht gestartet werden: ' + error.message
+      );
+
+      submit.disabled = false;
+      submit.textContent = 'Weiter zu Stripe';
+    }
+  }
+
+  document.getElementById('checkoutOverlay').addEventListener('click', event => {
+    if (event.target.id === 'checkoutOverlay') {
+      closeCheckout();
+    }
+  });
 
   renderCart();
 
   /* TERMINBUCHUNG */
-  // Nach dem Deploy bei Vercel hier die eigene Adresse eintragen, z. B. https://terminbuchung-hakan.vercel.app/api/book
+
   const BOOKING_API = "https://DEIN-PROJEKT.vercel.app/api/book";
 
-  (function(){
+  (function() {
     const form = document.getElementById('bookingForm');
-    if(!form) return;
+    if (!form) return;
+
     const status = document.getElementById('bookingStatus');
     const submit = document.getElementById('bookingSubmit');
     const dateInput = document.getElementById('bkDate');
-    const pad = n => String(n).padStart(2,'0');
-    const iso = d => d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
 
-    const min = new Date(); min.setDate(min.getDate() + 1);
-    const max = new Date(); max.setDate(max.getDate() + 90);
+    const pad = n => String(n).padStart(2, '0');
+
+    const iso = d =>
+      d.getFullYear() + '-' +
+      pad(d.getMonth() + 1) + '-' +
+      pad(d.getDate());
+
+    const min = new Date();
+    min.setDate(min.getDate() + 1);
+
+    const max = new Date();
+    max.setDate(max.getDate() + 90);
+
     dateInput.min = iso(min);
     dateInput.max = iso(max);
 
-    function setStatus(msg, type){
+    function setStatus(msg, type) {
       status.textContent = msg;
       status.className = 'booking-status' + (type ? ' ' + type : '');
     }
 
     dateInput.addEventListener('change', () => {
-      if(!dateInput.value) return;
+      if (!dateInput.value) return;
+
       const wd = new Date(dateInput.value + 'T12:00:00').getDay();
-      if(wd === 0 || wd === 6){
+
+      if (wd === 0 || wd === 6) {
         dateInput.value = '';
-        setStatus('Termine sind Montag bis Freitag möglich. Bitte wählen Sie einen Werktag.', 'error');
+        setStatus(
+          'Termine sind Montag bis Freitag möglich. Bitte wählen Sie einen Werktag.',
+          'error'
+        );
       } else {
         setStatus('');
       }
     });
 
-    form.addEventListener('submit', async (e) => {
+    form.addEventListener('submit', async e => {
       e.preventDefault();
-      if(BOOKING_API.includes('DEIN-PROJEKT')){
-        setStatus('Die Terminbuchung ist noch nicht mit dem Backend verbunden.', 'error');
+
+      if (BOOKING_API.includes('DEIN-PROJEKT')) {
+        setStatus(
+          'Die Terminbuchung ist noch nicht mit dem Backend verbunden.',
+          'error'
+        );
         return;
       }
+
       const f = form.elements;
+
       submit.disabled = true;
-      submit.textContent = 'Wird gesendet …';
+      submit.textContent = 'Wird gesendet ...';
       setStatus('');
-      try{
+
+      try {
         const r = await fetch(BOOKING_API, {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json'
+          },
           body: JSON.stringify({
             name: f.name.value,
             email: f.email.value,
@@ -1113,37 +1219,57 @@
             website: f.website.value
           })
         });
+
         const data = await r.json().catch(() => ({}));
-        if(!r.ok || !data.ok) throw new Error(data.error || 'Die Anfrage konnte nicht gesendet werden.');
+
+        if (!r.ok || !data.ok) {
+          throw new Error(
+            data.error || 'Die Anfrage konnte nicht gesendet werden.'
+          );
+        }
+
         form.reset();
-        setStatus('Danke! Ihre Anfrage ist eingegangen. Sie erhalten eine Bestätigung per E-Mail.', 'success');
-      }catch(err){
-        setStatus(err.message || 'Die Anfrage konnte nicht gesendet werden. Bitte schreiben Sie mir eine E-Mail.', 'error');
-      }finally{
+
+        setStatus(
+          'Danke! Ihre Anfrage ist eingegangen. Sie erhalten eine Bestätigung per E-Mail.',
+          'success'
+        );
+
+      } catch (err) {
+        setStatus(
+          err.message || 'Die Anfrage konnte nicht gesendet werden. Bitte schreiben Sie mir eine E-Mail.',
+          'error'
+        );
+
+      } finally {
         submit.disabled = false;
         submit.textContent = 'Termin anfragen';
       }
     });
   })();
 
-  // Terminal typing sequence
+  /* TERMINAL-ANIMATION */
+
   const lines = [
     { t: '<span class="prompt">$</span> whoami', d: 0 },
-    { t: 'Hakan Senol — Webentwickler, Essen', d: 400, out:true },
+    { t: 'Hakan Senol — Webentwickler, Essen', d: 400, out: true },
     { t: '<span class="prompt">$</span> ls <span class="path">./leistungen</span>', d: 900 },
-    { t: 'website-erstellen  website-veraenderungen  monatliche-pflege', d: 1300, out:true },
-    { t: 'seo-optimierung  hosting-beratung  kontaktformulare', d: 1600, out:true },
+    { t: 'website-erstellen  website-veraenderungen  monatliche-pflege', d: 1300, out: true },
+    { t: 'seo-optimierung  hosting-beratung  kontaktformulare', d: 1600, out: true },
     { t: '<span class="prompt">$</span> ./deploy --projekt="ihre-website"', d: 2200 },
-    { t: '✓ Live in Essen &amp; im Ruhrgebiet', d: 2700, out:true }
+    { t: '✓ Live in Essen &amp; im Ruhrgebiet', d: 2700, out: true }
   ];
+
   const body = document.getElementById('termBody');
-  lines.forEach(l=>{
+
+  lines.forEach(l => {
     const div = document.createElement('div');
     div.className = 'term-line' + (l.out ? ' term-out' : '');
     div.innerHTML = l.t;
     div.style.animationDelay = l.d + 'ms';
     body.appendChild(div);
   });
+
   const cur = document.createElement('div');
   cur.className = 'term-line';
   cur.style.animationDelay = '3100ms';
